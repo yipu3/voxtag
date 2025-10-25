@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>voxtag</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+            margin: 16px;
+        }
+
+        main {
+            max-width: 700px;
+            margin: 0 auto;
+        }
+
+        .card {
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 16px;
+            margin-top: 12px;
+        }
+
+        .row {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .qr {
+            margin-top: 12px;
+        }
+
+        button {
+            padding: 8px 14px;
+            border-radius: 6px;
+            border: 1px solid #ccc;
+            background: #f6f6f6;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        #preview {
+            width: 100%;
+            margin-top: 12px;
+        }
+
+        .muted {
+            color: #666;
+            font-size: 12px;
+        }
+
+        input[type="text"] {
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <h1>voxtag</h1>
+        <p class="muted">Phase 0 MVP — upload an audio file and get a QR link.</p>
+
+        <div class="card">
+            <div class="row">
+                <input id="file" type="file" accept="audio/*" capture="microphone" />
+                <button id="uploadBtn" disabled>Upload</button>
+                <button id="recBtn">Record</button>
+                <button id="pauseBtn" disabled>Pause</button>
+                <button id="stopBtn" disabled>Stop</button>
+                <span id="timer" class="muted">00:00</span>
+            </div>
+            <audio id="preview" controls></audio>
+        </div>
+
+        <div id="result" class="card" style="display:none;">
+            <div>Audio URL: <a id="audioLink" href="#" target="_blank" rel="noopener"></a></div>
+            <div class="qr">
+                <canvas id="qrc"></canvas>
+            </div>
+            <div class="row">
+                <button id="printBtn">Print QR</button>
+                <button id="copyBtn">Copy URL</button>
+            </div>
+        </div>
+
+        <p class="muted">Tip: On iOS, selecting an existing voice memo may be more reliable than in-browser recording.
+        </p>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+    <script>
+        const fileEl = document.getElementById('file');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const recBtn = document.getElementById('recBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const timerEl = document.getElementById('timer');
+        const preview = document.getElementById('preview');
+        const result = document.getElementById('result');
+        const audioLink = document.getElementById('audioLink');
+        const qrc = document.getElementById('qrc');
+        const printBtn = document.getElementById('printBtn');
+        const copyBtn = document.getElementById('copyBtn');
+
+        let file;
+        let mediaStream = null;
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let timer = null;
+        let seconds = 0;
+        let isPaused = false;
+        let currentObjectUrl;
+        let lastQrUrl = null; // data URL or blob URL used for printing
+        fileEl.addEventListener('change', () => {
+            file = fileEl.files && fileEl.files[0];
+            uploadBtn.disabled = !file;
+            if (file) {
+                const url = URL.createObjectURL(file);
+                if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+                currentObjectUrl = url;
+                preview.src = url;
+            } else {
+                preview.removeAttribute('src');
+            }
+        });
+
+        uploadBtn.addEventListener('click', async () => {
+            if (!file) return;
+            uploadBtn.disabled = true;
+            try {
+                const form = new FormData();
+                form.append('audio', file);
+                const res = await fetch('/api/upload', { method: 'POST', body: form });
+                if (!res.ok) throw new Error('Upload failed');
+                const data = await res.json();
+                const absUrl = new URL(data.audioUrl, window.location.origin).toString();
+                audioLink.href = absUrl;
+                audioLink.textContent = absUrl;
+                result.style.display = '';
+                await renderQr(absUrl);
+            } catch (e) {
+                alert(e.message || 'Upload error');
+            } finally {
+                uploadBtn.disabled = false;
+            }
+        });
+
+        printBtn.addEventListener('click', async () => {
+            try {
+                if (!lastQrUrl && audioLink && audioLink.href) {
+                    await renderQr(audioLink.href);
+                }
+                const w = window.open('', '_blank');
+                const html = '<!doctype html><html><head><meta charset="utf-8"></head>' +
+                    '<body style="margin:20px"><img src="' + (lastQrUrl || '') + '" style="width:320px;height:320px;"/></body></html>';
+                w.document.open();
+                w.document.write(html);
+                w.document.close();
+                w.focus();
+                setTimeout(() => { try { w.print(); } catch (_) { } }, 100);
+            } catch (_) {
+                // ignore
+            }
+        });
+
+        copyBtn.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(audioLink.href);
+                copyBtn.textContent = 'Copied';
+                setTimeout(() => copyBtn.textContent = 'Copy URL', 1200);
+            } catch { }
+        });
+
+        // Recording support
+        function pickMime() {
+            const candidates = [
+                'audio/webm;codecs=opus',
+                'audio/webm',
+                'audio/mp4;codecs=aac',
+                'audio/mp4',
+                'audio/ogg;codecs=opus',
+                'audio/ogg'
+            ];
+            for (const m of candidates) {
+                if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) {
+                    return m;
+                }
+            }
+            return '';
+        }
+
+        function formatTime(sec) {
+            const m = String(Math.floor(sec / 60)).padStart(2, '0');
+            const s = String(sec % 60).padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        async function startRecording() {
+            try {
+                const mimeType = pickMime();
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+                recordedChunks = [];
+                mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recordedChunks.push(e.data); };
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+                    const ext = blob.type.includes('mp4') ? 'm4a' : (blob.type.includes('mpeg') ? 'mp3' : (blob.type.includes('ogg') ? 'ogg' : 'webm'));
+                    file = new File([blob], `record.${ext}`, { type: blob.type });
+                    uploadBtn.disabled = false;
+                    const url = URL.createObjectURL(blob);
+                    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+                    currentObjectUrl = url;
+                    preview.src = url;
+                };
+                mediaRecorder.start();
+                recBtn.disabled = true;
+                stopBtn.disabled = false;
+                pauseBtn.disabled = !(mediaRecorder && typeof mediaRecorder.pause === 'function');
+                fileEl.disabled = true;
+                seconds = 0;
+                timerEl.textContent = '00:00';
+                timer = setInterval(() => { seconds += 1; timerEl.textContent = formatTime(seconds); }, 1000);
+            } catch (e) {
+                alert('Recording failed: ' + (e.message || e));
+            }
+        }
+
+        function stopRecording() {
+            try {
+                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                    mediaRecorder.stop();
+                }
+            } finally {
+                if (timer) { clearInterval(timer); timer = null; }
+                timerEl.textContent = formatTime(seconds);
+                recBtn.disabled = false;
+                stopBtn.disabled = true;
+                pauseBtn.disabled = true;
+                pauseBtn.textContent = 'Pause';
+                fileEl.disabled = false;
+                if (mediaStream) {
+                    mediaStream.getTracks().forEach(t => t.stop());
+                    mediaStream = null;
+                }
+            }
+        }
+
+        function togglePause() {
+            if (!mediaRecorder) return;
+            try {
+                if (!isPaused && typeof mediaRecorder.pause === 'function' && mediaRecorder.state === 'recording') {
+                    mediaRecorder.pause();
+                    isPaused = true;
+                    pauseBtn.textContent = 'Resume';
+                    if (timer) { clearInterval(timer); timer = null; }
+                } else if (isPaused && typeof mediaRecorder.resume === 'function') {
+                    mediaRecorder.resume();
+                    isPaused = false;
+                    pauseBtn.textContent = 'Pause';
+                    if (!timer) { timer = setInterval(() => { seconds += 1; timerEl.textContent = formatTime(seconds); }, 1000); }
+                }
+            } catch (e) {
+                // ignore and keep UI consistent
+            }
+        }
+
+        recBtn.addEventListener('click', startRecording);
+        stopBtn.addEventListener('click', stopRecording);
+        pauseBtn.addEventListener('click', togglePause);
+
+        async function renderQr(url) {
+            if (window.QRCode && typeof window.QRCode.toCanvas === 'function') {
+                try {
+                    await window.QRCode.toCanvas(qrc, url, { width: 220, margin: 1 });
+                    try { lastQrUrl = qrc.toDataURL('image/png'); } catch (_) { lastQrUrl = null; }
+                    return;
+                } catch (_) { /* fall through */ }
+            }
+            const res = await fetch('/qr?url=' + encodeURIComponent(url));
+            if (!res.ok) throw new Error('QR generation failed');
+            const blob = await res.blob();
+            const imgUrl = URL.createObjectURL(blob);
+            const ctx = qrc.getContext && qrc.getContext('2d');
+            if (ctx) {
+                const img = new Image();
+                await new Promise((resolve) => { img.onload = resolve; img.src = imgUrl; });
+                qrc.width = 220; qrc.height = 220;
+                ctx.clearRect(0, 0, qrc.width, qrc.height);
+                ctx.drawImage(img, 0, 0, 220, 220);
+                try { lastQrUrl = qrc.toDataURL('image/png'); } catch (_) { lastQrUrl = imgUrl; }
+            } else {
+                const img = document.createElement('img');
+                img.src = imgUrl; img.width = 220; img.height = 220;
+                qrc.replaceWith(img);
+                lastQrUrl = imgUrl;
+            }
+        }
+    </script>
+</body>
+
+</html>
