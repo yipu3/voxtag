@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>voxtag</title>
+    <title>VoxTag</title>
     <style>
         body {
             font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
@@ -47,6 +47,20 @@
             cursor: not-allowed;
         }
 
+        button.primary {
+            background: #2563eb;
+            border-color: #2563eb;
+            color: #fff;
+        }
+
+        button.link {
+            background: transparent;
+            border: none;
+            color: #555;
+            text-decoration: underline;
+            padding: 0;
+        }
+
         #preview {
             width: 100%;
             margin-top: 12px;
@@ -67,17 +81,18 @@
 
 <body>
     <main>
-        <h1>voxtag</h1>
+        <h1>VoxTag</h1>
         <p class="muted">Phase 0 MVP — upload an audio file and get a QR link.</p>
 
         <div class="card">
             <div class="row">
-                <input id="file" type="file" accept="audio/*" capture="microphone" />
-                <button id="uploadBtn" disabled>Upload</button>
-                <button id="recBtn">Record</button>
+                <button id="recBtn" class="primary">Record</button>
                 <button id="pauseBtn" disabled>Pause</button>
                 <button id="stopBtn" disabled>Stop</button>
                 <span id="timer" class="muted">00:00</span>
+                <button id="uploadBtn" disabled>Upload</button>
+                <button id="pickBtn" class="link">or select a file</button>
+                <input id="file" type="file" accept="audio/*" capture="microphone" style="display:none" />
             </div>
             <audio id="preview" controls></audio>
         </div>
@@ -101,6 +116,7 @@
     <script>
         const fileEl = document.getElementById('file');
         const uploadBtn = document.getElementById('uploadBtn');
+        const pickBtn = document.getElementById('pickBtn');
         const recBtn = document.getElementById('recBtn');
         const stopBtn = document.getElementById('stopBtn');
         const pauseBtn = document.getElementById('pauseBtn');
@@ -133,6 +149,8 @@
                 preview.removeAttribute('src');
             }
         });
+
+        pickBtn.addEventListener('click', () => fileEl.click());
 
         uploadBtn.addEventListener('click', async () => {
             if (!file) return;
@@ -227,6 +245,7 @@
                 stopBtn.disabled = false;
                 pauseBtn.disabled = !(mediaRecorder && typeof mediaRecorder.pause === 'function');
                 fileEl.disabled = true;
+                pickBtn.disabled = true;
                 seconds = 0;
                 timerEl.textContent = '00:00';
                 timer = setInterval(() => { seconds += 1; timerEl.textContent = formatTime(seconds); }, 1000);
@@ -248,6 +267,7 @@
                 pauseBtn.disabled = true;
                 pauseBtn.textContent = 'Pause';
                 fileEl.disabled = false;
+                pickBtn.disabled = false;
                 if (mediaStream) {
                     mediaStream.getTracks().forEach(t => t.stop());
                     mediaStream = null;

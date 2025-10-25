@@ -1,4 +1,4 @@
-# voxtag (Phase 0)
+# VoxTag (Phase 0)
 
 Self-hosted QR-linked audio labels — ultra-minimal MVP.
 

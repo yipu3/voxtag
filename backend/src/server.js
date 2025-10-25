@@ -162,7 +162,7 @@ app.get("/qr", async (req, res) => {
 
 app.listen(PORT, () => {
     // eslint-disable-next-line no-console
-    console.log(`voxtag listening on :${PORT}`);
+    console.log(`VoxTag listening on :${PORT}`);
 });
 
 
